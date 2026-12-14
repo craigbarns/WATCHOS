@@ -9,21 +9,24 @@ import { getReceipt, refundSale, type ReceiptData } from '@/app/actions/caisse'
 import { printElement } from '@/lib/print'
 import { setPrinterPrefs, usePrinterPrefs } from '@/lib/printer-prefs'
 import { toast } from '@/components/ui/toast'
-import { formatEuro } from '@/lib/format'
+import { formatDateTime, formatEuro } from '@/lib/format'
 
 /**
  * Affiche et imprime le ticket d'une vente.
  * - mode "vente" : juste après l'encaissement, impression automatique possible
  * - mode "duplicata" : réimpression d'un ticket existant, marquée DUPLICATA
+ * - startCancel : ouvre directement la demande de motif d'annulation
  */
 export function ReceiptDialog({
   saleId,
   duplicate = false,
+  startCancel = false,
   onClose,
   closeLabel = 'Fermer',
 }: {
   saleId: string | null
   duplicate?: boolean
+  startCancel?: boolean
   onClose: () => void
   closeLabel?: string
 }) {
@@ -32,7 +35,7 @@ export function ReceiptDialog({
   const [printing, setPrinting] = useState(false)
   const ticketRef = useRef<HTMLDivElement>(null)
   const autoPrinted = useRef<string | null>(null)
-  const [cancelling, setCancelling] = useState(false)
+  const [cancelling, setCancelling] = useState(startCancel)
   const [reason, setReason] = useState('')
   const [cancelError, setCancelError] = useState<string | null>(null)
   const [refunding, startRefund] = useTransition()
@@ -40,6 +43,7 @@ export function ReceiptDialog({
 
   const loaded = receipt && receipt.saleId === saleId ? receipt.data : null
   const loading = saleId !== null && receipt?.saleId !== saleId
+  const cancellable = loaded !== null && !loaded.is_refund && !loaded.cancelled_by
 
   useEffect(() => {
     if (!saleId) return
@@ -76,7 +80,15 @@ export function ReceiptDialog({
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg">
-            {duplicate ? (
+            {loaded?.is_refund && !duplicate ? (
+              <>
+                <CheckCircle2 className="size-5 text-emerald-600" /> Vente annulée — avoir {loaded.receipt_number}
+              </>
+            ) : startCancel ? (
+              <>
+                <Ban className="size-5 text-destructive" /> Annuler la vente {loaded?.receipt_number}
+              </>
+            ) : duplicate ? (
               <>
                 <Copy className="size-5" /> Duplicata {loaded?.receipt_number}
               </>
@@ -100,7 +112,17 @@ export function ReceiptDialog({
           )
         )}
 
-        {cancelling && loaded && (
+        {loaded?.cancelled_by && (
+          <p role="status" className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+            <Ban className="mt-0.5 size-4 shrink-0 text-destructive" />
+            <span>
+              <strong>Cette vente est déjà annulée</strong> depuis le {formatDateTime(loaded.cancelled_by.finalized_at)} par l&apos;avoir{' '}
+              {loaded.cancelled_by.receipt_number} ({formatEuro(-loaded.total_ttc)}). Il n&apos;y a rien d&apos;autre à faire.
+            </span>
+          </p>
+        )}
+
+        {cancelling && cancellable && (
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -163,7 +185,7 @@ export function ReceiptDialog({
         </div>
 
         <DialogFooter className="sm:justify-between">
-          {loaded && !loaded.is_refund && !loaded.cancelled_by && !cancelling ? (
+          {cancellable && !cancelling ? (
             <Button variant="ghost" className="text-destructive sm:mr-auto" onClick={() => {
                 setReason('')
                 setCancelError(null)
@@ -199,6 +221,35 @@ export function ReprintButton({ saleId, label }: { saleId: string; label?: strin
         <Printer /> {label}
       </Button>
       <ReceiptDialog saleId={open ? saleId : null} duplicate onClose={() => setOpen(false)} />
+    </>
+  )
+}
+
+/**
+ * Bouton « Annuler » d'une vente passée : demande le motif puis crée l'avoir.
+ * Reste monté une fois la vente annulée (bouton masqué) : la liste se rafraîchit
+ * pendant que le ticket d'avoir est encore affiché pour l'impression.
+ */
+export function CancelSaleButton({ saleId, cancelled }: { saleId: string; cancelled: boolean }) {
+  const [open, setOpen] = useState(false)
+  // Nouvelle clé à chaque ouverture : la demande de motif repart toujours de zéro
+  const [attempt, setAttempt] = useState(0)
+  return (
+    <>
+      {!cancelled && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-destructive"
+          onClick={() => {
+            setAttempt((n) => n + 1)
+            setOpen(true)
+          }}
+        >
+          <Ban /> Annuler
+        </Button>
+      )}
+      <ReceiptDialog key={attempt} saleId={open ? saleId : null} duplicate startCancel onClose={() => setOpen(false)} />
     </>
   )
 }

@@ -10,7 +10,7 @@ import { requireStaff } from '@/lib/auth'
 import { formatDate, formatDateTime, formatEuro, PAYMENT_LABELS, parisDay, parisDayOf, parisDayStartISO } from '@/lib/format'
 import type { CashReport } from '@/lib/cash-report'
 import { paymentBreakdown } from '@/lib/cash-report'
-import { ReprintButton } from '@/components/caisse/receipt-dialog'
+import { CancelSaleButton, ReprintButton } from '@/components/caisse/receipt-dialog'
 import { cn } from '@/lib/utils'
 
 type SaleRow = {
@@ -100,9 +100,9 @@ export default async function VentesPage({
   // Tickets annulés : les avoirs qui les référencent, même créés un autre jour
   const ids = sales.filter((s) => !s.parent_sale_id).map((s) => s.id)
   const { data: refunds } = ids.length
-    ? await supabase.from('sales').select('parent_sale_id, receipt_number').in('parent_sale_id', ids)
+    ? await supabase.from('sales').select('parent_sale_id, receipt_number, finalized_at').in('parent_sale_id', ids)
     : { data: [] }
-  const cancelledBy = new Map((refunds ?? []).map((r) => [r.parent_sale_id as string, r.receipt_number as string]))
+  const cancelledBy = new Map((refunds ?? []).map((r) => [r.parent_sale_id as string, { receipt: r.receipt_number as string, day: formatDate(r.finalized_at as string) }]))
 
   const totalTTC = cash ? Number(cash.total_ttc) : sales.reduce((s, r) => s + Number(r.total_ttc), 0)
   const totalHT = cash ? Number(cash.total_ht) : sales.reduce((s, r) => s + Number(r.total_ht), 0)
@@ -263,12 +263,20 @@ export default async function VentesPage({
                         {' · '}
                         {sale.payments.map((p) => PAYMENT_LABELS[p.method] ?? p.method).join(' + ') || '—'}
                       </div>
+                      {cancelled && (
+                        <div className="text-xs text-destructive">
+                          Annulée le {cancelled.day} · avoir {cancelled.receipt}
+                        </div>
+                      )}
                     </div>
                     <div className="text-right">
-                      <div className={cn('font-semibold tabular-nums', Number(sale.total_ttc) < 0 && 'text-destructive')}>
+                      <div className={cn('font-semibold tabular-nums', Number(sale.total_ttc) < 0 && 'text-destructive', cancelled && 'text-muted-foreground line-through')}>
                         {formatEuro(sale.total_ttc)}
                       </div>
-                      <ReprintButton saleId={sale.id} />
+                      <div className="flex items-center justify-end">
+                        {!sale.parent_sale_id && <CancelSaleButton saleId={sale.id} cancelled={Boolean(cancelled)} />}
+                        <ReprintButton saleId={sale.id} />
+                      </div>
                     </div>
                   </li>
                 )
@@ -287,7 +295,7 @@ export default async function VentesPage({
                   <TableHead>Vendeur</TableHead>
                   <TableHead>Règlement</TableHead>
                   <TableHead className="text-right">Total TTC</TableHead>
-                  <TableHead className="pr-4 text-right">Ticket</TableHead>
+                  <TableHead className="pr-4 text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -309,8 +317,8 @@ export default async function VentesPage({
                           {sale.receipt_number}
                           {sale.parent_sale_id && <span className="ml-1 text-[11px] text-amber-700 dark:text-amber-400">avoir</span>}
                           {cancelled && (
-                            <span className="ml-1 inline-flex items-center gap-1 text-[11px] text-destructive">
-                              <Ban className="size-3" /> annulée
+                            <span className="mt-0.5 flex items-center gap-1 font-sans text-[11px] text-destructive">
+                              <Ban className="size-3" /> Annulée le {cancelled.day} · avoir {cancelled.receipt}
                             </span>
                           )}
                         </TableCell>
@@ -324,11 +332,14 @@ export default async function VentesPage({
                         <TableCell className="text-muted-foreground">
                           {sale.payments.map((p) => PAYMENT_LABELS[p.method] ?? p.method).join(' + ') || '—'}
                         </TableCell>
-                        <TableCell className={cn('text-right font-medium tabular-nums', Number(sale.total_ttc) < 0 && 'text-destructive')}>
+                        <TableCell className={cn('text-right font-medium tabular-nums', Number(sale.total_ttc) < 0 && 'text-destructive', cancelled && 'line-through')}>
                           {formatEuro(sale.total_ttc)}
                         </TableCell>
                         <TableCell className="pr-4 text-right">
-                          <ReprintButton saleId={sale.id} />
+                          <div className="flex items-center justify-end">
+                            {!sale.parent_sale_id && <CancelSaleButton saleId={sale.id} cancelled={Boolean(cancelled)} />}
+                            <ReprintButton saleId={sale.id} />
+                          </div>
                         </TableCell>
                       </TableRow>
                     )

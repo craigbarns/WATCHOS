@@ -302,6 +302,7 @@ export async function refundSale(saleId: string, reason: string, idempotencyKey:
   revalidatePath('/caisse')
   revalidatePath('/dashboard')
   revalidatePath('/rapports')
+  revalidatePath('/rapports/ventes')
   revalidatePath('/rapports/encaissements')
   revalidatePath('/stock', 'layout')
 
