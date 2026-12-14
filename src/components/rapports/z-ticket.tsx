@@ -1,8 +1,9 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { FileText, Printer } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import Link from 'next/link'
+import { FileText, ListChecks, Printer } from 'lucide-react'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { formatDate, formatDateTime, formatEuro } from '@/lib/format'
 import { paymentBreakdown, type CashReport } from '@/lib/cash-report'
@@ -182,6 +183,9 @@ export function ZTicketButton({
             <ZTicket report={report} store={store} closure={closure} day={day} />
           </div>
           <DialogFooter>
+            <Link href={`/rapports/ventes?du=${day}&au=${day}`} className={buttonVariants({ variant: 'outline', className: 'sm:mr-auto' })}>
+              <ListChecks /> Voir et annuler les ventes
+            </Link>
             <Button variant="outline" onClick={() => setOpen(false)}>
               Fermer
             </Button>

@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Download, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Download, ListChecks, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentProfile } from '@/lib/auth'
 import { loadFiscalJournal } from '@/lib/fiscal/load'
@@ -209,7 +209,7 @@ export default async function RapportsPage() {
                 <TableHead className="text-right">TTC</TableHead>
                 <TableHead className="text-right">Cumul perpétuel</TableHead>
                 <TableHead>Empreinte</TableHead>
-                <TableHead className="pr-4 text-right">Détail</TableHead>
+                <TableHead className="pr-4 text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -223,14 +223,24 @@ export default async function RapportsPage() {
                 [...closures].reverse().map((c) => (
                   <TableRow key={c.sequence_number}>
                     <TableCell className="pl-4 font-mono">{c.sequence_number}</TableCell>
-                    <TableCell>{formatDate(c.period_start)}</TableCell>
+                    <TableCell>
+                      <Link href={`/rapports/ventes?du=${parisDayOf(c.period_start)}&au=${parisDayOf(c.period_start)}`} className="text-primary underline underline-offset-4">
+                        {formatDate(c.period_start)}
+                      </Link>
+                    </TableCell>
                     <TableCell className="text-right tabular-nums">{c.operations_count}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatEuro(c.total_ht)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatEuro(c.total_vat)}</TableCell>
                     <TableCell className="text-right font-medium tabular-nums">{formatEuro(c.total_ttc)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatEuro(c.perpetual_total)}</TableCell>
                     <TableCell className="font-mono text-xs text-muted-foreground">{c.current_hash.slice(0, 12)}…</TableCell>
-                    <TableCell className="pr-4 text-right">
+                    <TableCell className="pr-4 text-right whitespace-nowrap">
+                      <Link
+                        href={`/rapports/ventes?du=${parisDayOf(c.period_start)}&au=${parisDayOf(c.period_start)}`}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[0.8rem] font-medium hover:bg-muted"
+                      >
+                        <ListChecks className="size-4" /> Ventes
+                      </Link>
                       {c.details ? (
                         <ZTicketButton
                           report={c.details}

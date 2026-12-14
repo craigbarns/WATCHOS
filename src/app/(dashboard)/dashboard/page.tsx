@@ -84,12 +84,14 @@ export default async function DashboardPage() {
       value: formatEuro(caToday),
       hint: `${formatEuro(sumHT(todaySales.data))} HT · mois : ${formatEuro(month.ht)} HT / ${formatEuro(month.ttc)} TTC`,
       icon: Euro,
+      href: canSell ? '/rapports/ventes' : undefined,
     },
     {
       title: "Ventes aujourd'hui",
       value: String(salesCount),
       hint: salesCount ? `Panier moyen : ${formatEuro(basket)}${refundsCount ? ` · ${refundsCount} annulation(s)` : ''}` : 'Aucune vente',
       icon: ShoppingBag,
+      href: canSell ? '/rapports/ventes' : undefined,
     },
     { title: 'SAV en cours', value: String(openSav.count ?? 0), hint: 'Dossiers non restitués', icon: Wrench },
     {
@@ -122,8 +124,9 @@ export default async function DashboardPage() {
       </section>
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-        {kpis.map((kpi) => (
-          <Card key={kpi.title}>
+        {kpis.map((kpi) => {
+          const card = (
+          <Card className={cn(kpi.href && 'h-full transition-colors hover:bg-muted/40')}>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium text-muted-foreground">{kpi.title}</CardTitle>
               <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/5 text-primary"><kpi.icon className="size-4" strokeWidth={1.6} /></span>
@@ -135,7 +138,9 @@ export default async function DashboardPage() {
               </p>
             </CardContent>
           </Card>
-        ))}
+          )
+          return kpi.href ? <Link key={kpi.title} href={kpi.href} className="rounded-xl">{card}</Link> : <div key={kpi.title}>{card}</div>
+        })}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
