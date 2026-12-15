@@ -1,4 +1,5 @@
 import { whatsappPhone } from '@/lib/whatsapp'
+import { deliveryStatus, discardedError, landlineError, type DeliveryStatus } from '@/lib/sms-status'
 
 /**
  * Envoi de SMS via AllMySMS (API REST, https://doc.allmysms.com/api/fr).
@@ -14,7 +15,7 @@ import { whatsappPhone } from '@/lib/whatsapp'
 const API = 'https://api.allmysms.com'
 
 export type SmsResult =
-  | { success: true; segments: number; cost: number | null; balance: number | null; sandbox: boolean }
+  | { success: true; segments: number; cost: number | null; balance: number | null; sandbox: boolean; smsId: string | null }
   | { success: false; error: string }
 
 function credentials() {
@@ -74,9 +75,11 @@ type SendResponse = {
   code?: number
   description?: string
   nbSms?: number
+  nbContacts?: number
   cost?: number
   balance?: number
   invalidNumbers?: string
+  discardedNumbersDetails?: unknown
   smsId?: string
 }
 
@@ -100,6 +103,8 @@ export async function sendSms(phone: string | null | undefined, message: string)
 
   const number = whatsappPhone(phone)
   if (!number) return { success: false, error: 'Numéro de téléphone invalide.' }
+  const landline = landlineError(number)
+  if (landline) return { success: false, error: landline }
 
   const text = smsSafeText(message)
   if (!text) return { success: false, error: 'Message vide.' }
@@ -107,7 +112,7 @@ export async function sendSms(phone: string | null | undefined, message: string)
   const sender = (process.env.ALLMYSMS_SENDER ?? process.env.SMS_SENDER ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 11)
   const sandbox = process.env.SMS_SANDBOX === '1'
   if (sandbox) {
-    return { success: true, segments: smsSegments(text), cost: null, balance: null, sandbox: true }
+    return { success: true, segments: smsSegments(text), cost: null, balance: null, sandbox: true, smsId: null }
   }
 
   let response: Response
@@ -115,7 +120,8 @@ export async function sendSms(phone: string | null | undefined, message: string)
     response = await fetch(`${API}/sms/send`, {
       method: 'POST',
       headers: { Authorization: authHeader(login, apiKey), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to: number, text, ...(sender.length >= 3 ? { from: sender } : {}) }),
+      // verbose : AllMySMS précise pourquoi un numéro est écarté (STOP, non attribué, liste noire…)
+      body: JSON.stringify({ to: number, text, verbose: 1, ...(sender.length >= 3 ? { from: sender } : {}) }),
       cache: 'no-store',
       signal: AbortSignal.timeout(15_000),
     })
@@ -134,6 +140,9 @@ export async function sendSms(phone: string | null | undefined, message: string)
   if (!response.ok || ![100, 101].includes(Number(data.code))) {
     return { success: false, error: friendlyError(response.status, data) }
   }
+  // Demande acceptée mais numéro écarté : rien n'est parti vers le client
+  const discarded = discardedError(data, number)
+  if (discarded) return { success: false, error: discarded }
 
   return {
     success: true,
@@ -141,7 +150,40 @@ export async function sendSms(phone: string | null | undefined, message: string)
     cost: data.cost === undefined ? null : Number(data.cost),
     balance: data.balance === undefined ? null : Number(data.balance),
     sandbox: false,
+    smsId: data.smsId ?? null,
   }
+}
+
+export type SmsDelivery =
+  | { success: true; status: DeliveryStatus; label: string; at: string | null }
+  | { success: false; error: string }
+
+/** Accusé de réception d'un SMS envoyé : le téléphone du client l'a-t-il reçu ? */
+export async function smsDeliveryReport(smsId: string): Promise<SmsDelivery> {
+  const { login, apiKey } = credentials()
+  if (!login || !apiKey) return { success: false, error: 'L’envoi de SMS n’est pas configuré sur le serveur.' }
+
+  let response: Response
+  try {
+    response = await fetch(`${API}/report/${encodeURIComponent(smsId)}`, {
+      headers: { Authorization: authHeader(login, apiKey) },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    })
+  } catch {
+    return { success: false, error: 'Le service SMS n’a pas répondu. Réessayez dans un instant.' }
+  }
+  // Pas encore d'accusé : l'opérateur ne l'a pas encore transmis
+  if (response.status === 404) return { success: true, ...deliveryStatus(null), at: null }
+
+  let data: { code?: number; description?: string; receptionDate?: string } = {}
+  try {
+    data = await response.json()
+  } catch {
+    return { success: false, error: `Réponse inattendue du service SMS (code ${response.status}).` }
+  }
+  if (!response.ok) return { success: false, error: data.description ? `AllMySMS : ${data.description}` : `AllMySMS a répondu ${response.status}.` }
+  return { success: true, ...deliveryStatus(data.description), at: data.receptionDate ?? null }
 }
 
 export type SmsAccount =

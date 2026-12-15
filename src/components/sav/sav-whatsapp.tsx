@@ -1,11 +1,16 @@
 'use client'
 
-import { useState, useSyncExternalStore, useTransition } from 'react'
+import { useEffect, useState, useSyncExternalStore, useTransition } from 'react'
 import { Check, Copy, MessageCircle, Monitor, Send, Smartphone } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { confirmSavWhatsApp, sendSavSms, updateSavCustomerPhone } from '@/app/actions/sav'
+import { checkSavSmsDelivery, confirmSavWhatsApp, sendSavSms, updateSavCustomerPhone } from '@/app/actions/sav'
 import { whatsappTargets } from '@/lib/whatsapp'
+import { formatDateTime } from '@/lib/format'
+import { cn } from '@/lib/utils'
+
+/** Dernier SMS envoyé au client (référence AllMySMS) et son accusé de réception, lus dans l'historique. */
+export type LastSms = { smsId: string; sentAt: string; report: string | null }
 
 /** Vrai sur ordinateur : on y propose WhatsApp Web ou l'application installée. */
 function useIsDesktop() {
@@ -27,6 +32,7 @@ export function SavWhatsApp({
   message,
   smsReady = false,
   smsMessage,
+  lastSms = null,
 }: {
   id: string
   status: string
@@ -35,8 +41,11 @@ export function SavWhatsApp({
   /** Vrai si la clé d'API SMS est configurée sur le serveur */
   smsReady?: boolean
   smsMessage?: string
+  lastSms?: LastSms | null
 }) {
   const [smsSent, setSmsSent] = useState<string | null>(null)
+  const [delivery, setDelivery] = useState<{ smsId: string; status: string; label: string } | null>(null)
+  const [checking, startCheck] = useTransition()
   const [smsError, setSmsError] = useState<string | null>(null)
   const [sendingSms, startSms] = useTransition()
   const [opened, setOpened] = useState(false)
@@ -85,6 +94,34 @@ export function SavWhatsApp({
       setError('Copie impossible : sélectionnez le texte du message à la main.')
     }
   }
+
+  // Accusé de réception : demandé une fois quelques secondes après l'ouverture, puis à la demande
+  const lastSmsId = lastSms?.smsId ?? null
+  const awaitingReport = lastSms !== null && lastSms.report === null
+  const checkDelivery = (smsId: string) =>
+    startCheck(async () => {
+      try {
+        const result = await checkSavSmsDelivery(id, smsId)
+        setDelivery(result.success ? { smsId, status: result.status, label: result.label } : { smsId, status: 'unknown', label: result.error })
+      } catch {
+        setDelivery({ smsId, status: 'unknown', label: 'Vérification impossible pour le moment. Réessayez.' })
+      }
+    })
+  useEffect(() => {
+    if (!lastSmsId || !awaitingReport) return
+    const timer = setTimeout(() => {
+      startCheck(async () => {
+        const result = await checkSavSmsDelivery(id, lastSmsId).catch(() => null)
+        if (result?.success) setDelivery({ smsId: lastSmsId, status: result.status, label: result.label })
+      })
+    }, 8000)
+    return () => clearTimeout(timer)
+  }, [id, lastSmsId, awaitingReport])
+
+  const report = delivery && delivery.smsId === lastSmsId ? delivery : null
+  const reportText = report?.label ?? lastSms?.report ?? 'Réception pas encore confirmée par l’opérateur.'
+  const delivered = report ? report.status === 'delivered' : /^Délivré/.test(lastSms?.report ?? '')
+  const failed = report ? report.status === 'undelivered' || report.status === 'refused' : /^(Non délivré|Refusé)/.test(lastSms?.report ?? '')
 
   const sendSms = () =>
     startSms(async () => {
@@ -143,13 +180,34 @@ export function SavWhatsApp({
               )}
               <p className="mt-2 text-xs text-muted-foreground">
                 Départ immédiat vers {phone}, sans rien faire d’autre. Environ 5 centimes par SMS, débités de votre crédit
-                SMS Partner.
+                AllMySMS.
               </p>
               {smsSent && <p className="mt-2 text-sm text-emerald-700">{smsSent}</p>}
               {smsError && (
                 <p role="alert" className="mt-2 text-sm text-destructive">
                   {smsError}
                 </p>
+              )}
+            </div>
+          )}
+
+          {lastSms && (
+            <div
+              role="status"
+              className={cn(
+                'flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm',
+                delivered && 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200',
+                failed && 'border-destructive/40 bg-destructive/5 text-destructive'
+              )}
+            >
+              <span>
+                <strong>SMS du {formatDateTime(lastSms.sentAt)}</strong> : {reportText}
+                {failed && !reportText.includes('pas été prévenu') && ' Le client n’a pas été prévenu : appelez-le ou passez par WhatsApp.'}
+              </span>
+              {!delivered && !failed && (
+                <Button type="button" variant="outline" size="sm" disabled={checking} onClick={() => checkDelivery(lastSms.smsId)}>
+                  {checking ? 'Vérification…' : 'Vérifier la réception'}
+                </Button>
               )}
             </div>
           )}

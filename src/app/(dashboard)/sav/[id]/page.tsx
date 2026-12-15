@@ -62,6 +62,13 @@ export default async function SavCasePage({ params }: { params: Promise<{ id: st
     : { data: null }
   const smsReady = await smsConfigured()
   const timeline = (events ?? []) as unknown as SavEvent[]
+  // Dernier SMS parti (référence AllMySMS) et son accusé de réception, s'il est déjà connu
+  const smsEvent = timeline.find((e) => e.event_type === 'SMS' && /\(réf\. [A-Za-z0-9-]+\)/.test(e.description ?? ''))
+  const smsId = smsEvent?.description?.match(/\(réf\. ([A-Za-z0-9-]+)\)/)?.[1] ?? null
+  const smsReport = smsId ? timeline.find((e) => e.description?.startsWith(`Accusé de réception du SMS réf. ${smsId} : `)) : undefined
+  const lastSms = smsEvent && smsId
+    ? { smsId, sentAt: smsEvent.created_at, report: smsReport?.description?.slice(`Accusé de réception du SMS réf. ${smsId} : `.length) ?? null }
+    : null
   const technicians = [...(team ?? [])].sort((a, b) => Number(b.role === 'TECHNICIEN') - Number(a.role === 'TECHNICIEN'))
   const status = SAV_STATUS[c.status]
   const closed = SAV_CLOSED_STATUSES.includes(c.status)
@@ -119,6 +126,7 @@ export default async function SavCasePage({ params }: { params: Promise<{ id: st
                 <SavWhatsApp
                   key={`${c.id}-${c.status}`}
                   id={c.id}
+                  lastSms={lastSms}
                   status={c.status}
                   phone={c.customer?.phone ?? null}
                   message={savReadyMessage({ firstName: c.customer?.first_name ?? null, caseNumber: c.case_number, brand: c.brand, model: c.model, storeName: store?.store_name ?? 'Heures et Passion', address: store?.address, storePhone: store?.phone })}

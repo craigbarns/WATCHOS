@@ -7,7 +7,7 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { SAV_STATUS } from '@/lib/format'
 import { whatsappPhone } from '@/lib/whatsapp'
-import { hasSmsKey, savReadySms, sendSms } from '@/lib/sms'
+import { hasSmsKey, savReadySms, sendSms, smsDeliveryReport, type SmsDelivery } from '@/lib/sms'
 import { savPaymentSchema, type SavPaymentInput } from '@/lib/sav-payment'
 
 type Result<T = object> = ({ success: true } & T) | { success: false; error: string }
@@ -289,11 +289,11 @@ export async function checkoutSav(
 }
 
 // ---------------------------------------------------------------------
-// Prévenir le client par SMS (SMS Partner)
+// Prévenir le client par SMS (AllMySMS)
 // ---------------------------------------------------------------------
 
 export type SavSmsResult =
-  | { success: true; segments: number; cost: number | null; sandbox: boolean }
+  | { success: true; segments: number; cost: number | null; sandbox: boolean; smsId: string | null }
   | { success: false; error: string }
 
 export async function sendSavSms(id: string): Promise<SavSmsResult> {
@@ -337,7 +337,7 @@ export async function sendSavSms(id: string): Promise<SavSmsResult> {
     event_type: 'SMS',
     description: result.sandbox
       ? `SMS de test (mode bac à sable, non envoyé) : ${message}`
-      : `SMS envoyé au ${c.customer?.phone} : ${message}`,
+      : `SMS envoyé au ${c.customer?.phone}${result.smsId ? ` (réf. ${result.smsId})` : ''} : ${message}`,
     user_id: guard.profile.id,
   })
 
@@ -350,6 +350,34 @@ export async function sendSavSms(id: string): Promise<SavSmsResult> {
   revalidatePath('/sav')
   revalidatePath('/dashboard')
   return result
+}
+
+/**
+ * Accusé de réception d'un SMS de SAV : délivré ou non sur le téléphone du client.
+ * Le résultat définitif est inscrit une seule fois dans l'historique du dossier.
+ */
+export async function checkSavSmsDelivery(id: string, smsId: string): Promise<SmsDelivery> {
+  const guard = await requireStaff()
+  if (!guard.ok) return { success: false, error: guard.error }
+  if (!z.guid().safeParse(id).success || !/^[A-Za-z0-9-]{6,80}$/.test(smsId)) return { success: false, error: 'Référence de SMS invalide.' }
+
+  const report = await smsDeliveryReport(smsId)
+  if (!report.success || report.status === 'pending') return report
+
+  const supabase = await createClient()
+  const prefix = `Accusé de réception du SMS réf. ${smsId}`
+  const { data: logged } = await supabase.from('sav_events').select('id').eq('sav_case_id', id).like('description', `${prefix}%`).limit(1)
+  if (!logged?.length) {
+    const warning = report.status === 'undelivered' || report.status === 'refused' ? ' Le client n’a pas été prévenu : appelez-le ou passez par WhatsApp.' : ''
+    await supabase.from('sav_events').insert({
+      sav_case_id: id,
+      event_type: 'SMS',
+      description: `${prefix} : ${report.label}${warning}`,
+      user_id: guard.profile.id,
+    })
+    revalidatePath(`/sav/${id}`)
+  }
+  return report
 }
 
 /** Le serveur sait-il envoyer des SMS ? (clé d'API présente) */
