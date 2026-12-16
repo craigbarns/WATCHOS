@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deliveryStatus, discardedError, landlineError } from '../src/lib/sms-status.ts'
+import { deliveryStatus, discardedError, landlineError, sendErrorMessage } from '../src/lib/sms-status.ts'
 
 test('Landlines are refused before any SMS is paid for', () => {
   for (const number of ['33612345678', '33712345678']) assert.equal(landlineError(number), null, number)
@@ -8,14 +8,29 @@ test('Landlines are refused before any SMS is paid for', () => {
   assert.equal(landlineError('447700900123'), null)
 })
 
-test('A number discarded by AllMySMS is reported instead of « SMS envoyé »', () => {
+test('A sent SMS is never reported as refused, whatever the discarded details look like', () => {
   const number = '33612345678'
-  assert.equal(discardedError({ invalidNumbers: '', nbContacts: 1 }, number), null)
-  assert.match(discardedError({ nbContacts: 0, discardedNumbersDetails: { [number]: { reason: 'blacklist_stop', date: '2026-11-02' } } }, number), /STOP/)
-  assert.match(discardedError({ discardedNumbersDetails: [{ number, reason: 'blacklist_unassigned' }] }, number), /plus attribué/)
-  assert.match(discardedError({ discardedNumbersDetails: [{ number, reason: 'blacklist_manual' }] }, number), /liste noire/)
-  assert.match(discardedError({ invalidNumbers: `${number}`, nbContacts: 0 }, number), /aucun mobile/)
+  for (const discardedNumbersDetails of [undefined, [], {}, { blacklist_stop: [], blacklist_unassigned: [], blacklist_manual: [], invalid: [] }, { '33698765432': 'blacklist_stop' }]) {
+    assert.equal(discardedError({ code: 100, nbSms: 1, nbContacts: 1, invalidNumbers: '', discardedNumbersDetails }, number), null, JSON.stringify(discardedNumbersDetails))
+  }
+  assert.equal(discardedError({ invalidNumbers: '' }, number), null)
+})
+
+test('A number discarded by AllMySMS is explained instead of « SMS envoyé »', () => {
+  const number = '33612345678'
+  assert.match(discardedError({ nbSms: 0, nbContacts: 0, discardedNumbersDetails: { blacklist_stop: [{ number, date: '2026-11-02' }], invalid: [] } }, number), /STOP/)
+  assert.match(discardedError({ nbContacts: 0, discardedNumbersDetails: [{ number, reason: 'blacklist_unassigned' }] }, number), /plus attribué/)
+  assert.match(discardedError({ nbSms: 0, discardedNumbersDetails: { [number]: { reason: 'blacklist_manual', date: '2026-10-01' } } }, number), /liste noire/)
+  assert.match(discardedError({ nbSms: 0, invalidNumbers: number }, number), /aucun mobile/)
   assert.match(discardedError({ nbContacts: 0 }, number), /écarté/)
+})
+
+test('Refusals explain the real cause, credit first', () => {
+  assert.match(sendErrorMessage(401, { code: 104, description: 'insufficient credits' }), /Crédit SMS épuisé/)
+  assert.match(sendErrorMessage(401, {}), /Identifiants refusés/)
+  assert.match(sendErrorMessage(400, { code: 112, description: 'invalid sender' }), /Expéditeur refusé/)
+  assert.match(sendErrorMessage(400, { code: 114, description: 'no valid recipient found' }), /aucun mobile/)
+  assert.equal(sendErrorMessage(500, { description: 'Internal error' }), 'Envoi refusé par AllMySMS (HTTP 500 : Internal error).')
 })
 
 test('Delivery reports are translated for the shop', () => {

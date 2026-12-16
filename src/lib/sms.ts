@@ -1,5 +1,5 @@
 import { whatsappPhone } from '@/lib/whatsapp'
-import { deliveryStatus, discardedError, landlineError, type DeliveryStatus } from '@/lib/sms-status'
+import { deliveryStatus, discardedError, landlineError, sendErrorMessage, type DeliveryStatus } from '@/lib/sms-status'
 
 /**
  * Envoi de SMS via AllMySMS (API REST, https://doc.allmysms.com/api/fr).
@@ -83,18 +83,6 @@ type SendResponse = {
   smsId?: string
 }
 
-function friendlyError(status: number, data: SendResponse): string {
-  if (status === 401 || status === 403) {
-    return 'Identifiants refusés : vérifiez ALLMYSMS_LOGIN et ALLMYSMS_API_KEY.'
-  }
-  const description = data.description?.trim()
-  if (description && /credit|solde|balance/i.test(description)) {
-    return 'Crédit SMS insuffisant : rechargez votre compte AllMySMS.'
-  }
-  if (data.invalidNumbers) return `Numéro refusé par l’opérateur : ${data.invalidNumbers}`
-  return description ? `AllMySMS : ${description}` : `Envoi refusé par AllMySMS (code HTTP ${status}).`
-}
-
 export async function sendSms(phone: string | null | undefined, message: string): Promise<SmsResult> {
   const { login, apiKey } = credentials()
   if (!login || !apiKey) {
@@ -138,7 +126,7 @@ export async function sendSms(phone: string | null | undefined, message: string)
 
   // 100 = envoyé, 101 = programmé
   if (!response.ok || ![100, 101].includes(Number(data.code))) {
-    return { success: false, error: friendlyError(response.status, data) }
+    return { success: false, error: sendErrorMessage(response.status, data) }
   }
   // Demande acceptée mais numéro écarté : rien n'est parti vers le client
   const discarded = discardedError(data, number)

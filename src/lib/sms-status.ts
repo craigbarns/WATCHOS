@@ -10,28 +10,65 @@ export function landlineError(number: string): string | null {
     : null
 }
 
-const DISCARD_REASONS: Array<[string, string]> = [
-  ['blacklist_stop', 'le client a répondu STOP à un SMS précédent, AllMySMS bloque donc ce numéro. Si le client le demande, retirez-le de la liste noire dans votre compte AllMySMS.'],
-  ['blacklist_unassigned', 'l’opérateur indique que ce numéro n’est plus attribué. Vérifiez le numéro avec le client.'],
-  ['blacklist_manual', 'ce numéro est dans la liste noire de votre compte AllMySMS.'],
-  ['invalid', 'ce numéro ne correspond à aucun mobile.'],
-]
+const REASONS = ['blacklist_stop', 'blacklist_unassigned', 'blacklist_manual', 'invalid'] as const
+type Reason = (typeof REASONS)[number]
 
-/** Raison pour laquelle AllMySMS a écarté le numéro tout en acceptant la demande, ou null s'il est parti. */
+const REASON_TEXT: Record<Reason, string> = {
+  blacklist_stop: 'le client a répondu STOP à un SMS précédent, AllMySMS bloque donc ce numéro. Si le client le demande, retirez-le de la liste noire dans votre compte AllMySMS.',
+  blacklist_unassigned: 'l’opérateur indique que ce numéro n’est plus attribué. Vérifiez le numéro avec le client.',
+  blacklist_manual: 'ce numéro est dans la liste noire de votre compte AllMySMS.',
+  invalid: 'ce numéro ne correspond à aucun mobile.',
+}
+
+/** Raison donnée pour ce numéro dans discardedNumbersDetails, dont la forme exacte n'est pas documentée. */
+function reasonFor(details: unknown, number: string): Reason | null {
+  const text = (value: unknown) => JSON.stringify(value) ?? ''
+  const pick = (value: unknown) => REASONS.find((reason) => text(value).includes(reason)) ?? null
+  if (!details || !text(details).includes(number)) return null
+  if (Array.isArray(details)) return pick(details.find((item) => text(item).includes(number)))
+  if (typeof details === 'object') {
+    for (const [key, value] of Object.entries(details as Record<string, unknown>)) {
+      if ((REASONS as readonly string[]).includes(key) && text(value).includes(number)) return key as Reason
+      if (key.includes(number)) return pick(value)
+    }
+  }
+  return pick(details)
+}
+
+/**
+ * Demande acceptée mais rien n'est parti vers le client : raison à afficher, ou null si le SMS est parti.
+ * Le nombre de SMS envoyés fait foi ; le détail des numéros écartés sert seulement à expliquer un envoi nul.
+ */
 export function discardedError(
-  response: { invalidNumbers?: string; nbContacts?: number; discardedNumbersDetails?: unknown },
+  response: { nbSms?: number; nbContacts?: number; invalidNumbers?: string; discardedNumbersDetails?: unknown },
   number: string
 ): string | null {
-  const details = response.discardedNumbersDetails ? JSON.stringify(response.discardedNumbersDetails) : ''
-  const reason = DISCARD_REASONS.find(([key]) => details.includes(key))
-  if (reason) return `SMS non envoyé : ${reason[1]}`
-  if (response.invalidNumbers?.split('|').some((n) => n.replace(/\D/g, '') === number)) {
-    return 'SMS non envoyé : ce numéro ne correspond à aucun mobile.'
-  }
-  if (response.nbContacts !== undefined && Number(response.nbContacts) === 0) {
-    return 'SMS non envoyé : AllMySMS a écarté le numéro du client.'
-  }
-  return null
+  const invalid = response.invalidNumbers?.split('|').some((n) => n.replace(/\D/g, '') === number) ?? false
+  const sent = Number(response.nbSms ?? 1) > 0 && Number(response.nbContacts ?? 1) > 0
+  if (sent && !invalid) return null
+  const reason = reasonFor(response.discardedNumbersDetails, number) ?? (invalid ? 'invalid' : null)
+  return `SMS non envoyé : ${reason ? REASON_TEXT[reason] : 'AllMySMS a écarté le numéro du client.'}`
+}
+
+const SEND_ERRORS: Record<number, string> = {
+  104: 'Crédit SMS épuisé : rechargez votre compte AllMySMS, puis renvoyez le SMS.',
+  110: 'Message vide ou invalide.',
+  111: 'Message trop long.',
+  112: 'Expéditeur refusé : ALLMYSMS_SENDER doit faire 3 à 11 lettres ou chiffres et commencer par une lettre (ou supprimez cette variable).',
+  114: 'Ce numéro ne correspond à aucun mobile : vérifiez le portable du client.',
+  115: 'Date d’envoi invalide.',
+}
+
+/** Message d'un envoi refusé. Le code AllMySMS passe avant le statut HTTP : un crédit épuisé répond 401 (code 104). */
+export function sendErrorMessage(status: number, data: { code?: number; description?: string; invalidNumbers?: string }): string {
+  const code = Number(data.code)
+  if (SEND_ERRORS[code]) return SEND_ERRORS[code]
+  const description = data.description?.trim()
+  if (description && /credit|crédit|solde|balance/i.test(description)) return SEND_ERRORS[104]
+  if (status === 401 || status === 403) return 'Identifiants refusés par AllMySMS : vérifiez ALLMYSMS_LOGIN et ALLMYSMS_API_KEY.'
+  if (data.invalidNumbers) return SEND_ERRORS[114]
+  const detail = [code ? `code ${code}` : `HTTP ${status}`, description].filter(Boolean).join(' : ')
+  return `Envoi refusé par AllMySMS (${detail}).`
 }
 
 export type DeliveryStatus = 'delivered' | 'undelivered' | 'refused' | 'pending' | 'unknown'

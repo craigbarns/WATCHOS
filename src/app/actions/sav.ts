@@ -330,7 +330,17 @@ export async function sendSavSms(id: string): Promise<SavSmsResult> {
   })
 
   const result = await sendSms(c.customer?.phone, message)
-  if (!result.success) return result
+  if (!result.success) {
+    // L'échec et sa raison restent visibles dans l'historique du dossier
+    await supabase.from('sav_events').insert({
+      sav_case_id: id,
+      event_type: 'SMS',
+      description: `Échec de l’envoi du SMS au ${c.customer?.phone ?? 'client'} : ${result.error}`,
+      user_id: guard.profile.id,
+    })
+    revalidatePath(`/sav/${id}`)
+    return result
+  }
 
   await supabase.from('sav_events').insert({
     sav_case_id: id,
